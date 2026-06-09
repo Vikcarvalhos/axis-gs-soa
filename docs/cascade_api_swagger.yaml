@@ -1,0 +1,441 @@
+openapi: 3.0.3
+info:
+  title: CascadeWatch — API Completa
+  description: |
+    Plataforma de previsão de eventos em cadeia globais multi-domínio.
+
+    **Fluxo principal:**
+    1. `POST /events` → dispara pipeline assíncrona
+    2. Aguardar processamento (~2–5s dependendo da infraestrutura)
+    3. `GET /cascade/{event_id}` → visualizar cadeia de efeitos
+    4. `GET /analysis/{event_id}` → impacto por domínio
+    5. `GET /predictions/{event_id}` → Global Risk Score + relatório completo
+    6. `GET /alerts` → alertas gerados automaticamente
+
+    **Domínios suportados:** geopolitical | economic | environmental | humanitarian | technological
+
+    **Severidades:** low | medium | high | critical
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:8080
+    description: Via API Gateway (todos os endpoints)
+
+tags:
+  - name: Autenticação
+  - name: Eventos
+  - name: Cadeia de Efeitos
+  - name: Análise por Domínio
+  - name: Previsões
+  - name: Alertas
+
+paths:
+
+  # ─── AUTH ─────────────────────────────────────────────────────────────────
+  /users:
+    post:
+      tags: [Autenticação]
+      summary: Criar usuário
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name:     { type: string, example: "Lucas Reis" }
+                email:    { type: string, example: "lucas@fiap.br" }
+                password: { type: string, example: "senha123" }
+                role:
+                  type: string
+                  enum: [ANALYST, GOVERNMENT, RESEARCHER, ADMIN]
+                  default: ANALYST
+                org:      { type: string, example: "FIAP" }
+      responses:
+        '201': { description: Usuário criado }
+        '409': { description: E-mail já cadastrado }
+
+  /login:
+    post:
+      tags: [Autenticação]
+      summary: Autenticar e obter JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              email: "lucas@fiap.br"
+              password: "senha123"
+      responses:
+        '200':
+          description: Login bem-sucedido
+          content:
+            application/json:
+              example:
+                success: true
+                data:
+                  token: "eyJhbGciOiJIUzI1NiJ9..."
+                  user_id: "550e8400-e29b-41d4-a716-446655440000"
+                  role: "ANALYST"
+        '401': { description: Credenciais inválidas }
+
+  # ─── EVENTS ───────────────────────────────────────────────────────────────
+  /events:
+    post:
+      tags: [Eventos]
+      summary: Submeter evento inicial e disparar pipeline de análise
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventInput'
+            examples:
+              geopolitical:
+                summary: Conflito geopolítico crítico
+                value:
+                  title: "Fechamento do Estreito de Ormuz"
+                  domain: "geopolitical"
+                  region: "Middle East"
+                  severity: "critical"
+                  description: "Tensões entre potências bloqueiam 20% do petróleo global"
+                  tags: ["energy", "trade", "iran", "strait"]
+                  source: "Reuters"
+              economic:
+                summary: Crise financeira
+                value:
+                  title: "Colapso de banco sistêmico nos EUA"
+                  domain: "economic"
+                  region: "North America"
+                  severity: "high"
+                  description: "Banco com $2T em ativos declara insolvência"
+                  source: "FT"
+              environmental:
+                summary: Desastre climático
+                value:
+                  title: "Seca extrema no Cinturão Agrícola Global"
+                  domain: "environmental"
+                  region: "Global"
+                  severity: "high"
+                  description: "Quebra de safra em 40% das regiões produtoras"
+                  source: "FAO"
+      responses:
+        '202':
+          description: Evento recebido e pipeline iniciada
+          content:
+            application/json:
+              example:
+                success: true
+                data:
+                  event_id: "64a1b2c3d4e5f6a7b8c9d0e1"
+                  status: "processing"
+                  message: "Evento recebido. Pipeline de análise iniciada."
+        '422': { description: Campos obrigatórios ausentes ou valores inválidos }
+
+    get:
+      tags: [Eventos]
+      summary: Listar eventos com filtros
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: query
+          name: domain
+          schema: { type: string, enum: [geopolitical, economic, environmental, humanitarian, technological] }
+        - in: query
+          name: severity
+          schema: { type: string, enum: [low, medium, high, critical] }
+        - in: query
+          name: region
+          schema: { type: string }
+        - in: query
+          name: status
+          schema: { type: string, enum: [processing, analyzed, completed] }
+      responses:
+        '200': { description: Lista de eventos (máx. 50, ordem decrescente) }
+
+  /events/{id}:
+    get:
+      tags: [Eventos]
+      summary: Detalhes de um evento
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Evento encontrado }
+        '404': { description: Não encontrado }
+
+  # ─── CASCADE ENGINE ────────────────────────────────────────────────────────
+  /cascade/{event_id}:
+    get:
+      tags: [Cadeia de Efeitos]
+      summary: Cadeia completa de efeitos agrupados por profundidade
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: path
+          name: event_id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Efeitos agrupados por depth (1, 2, 3)
+          content:
+            application/json:
+              example:
+                success: true
+                data:
+                  event_id: "64a1b2c3d4e5f6a7b8c9d0e1"
+                  total_effects: 28
+                  depth_1:
+                    - effect_id: "abc123"
+                      title: "Aumento do preço do petróleo"
+                      domain: "economic"
+                      probability: 88
+                      severity: "critical"
+                      regions_impacted: ["Global", "Western Europe", "East Asia"]
+                      time_window_days: [1, 14]
+                      depth: 1
+                  depth_2: []
+                  depth_3: []
+        '404': { description: Efeitos ainda não gerados }
+
+  /cascade/{event_id}/depth/{n}:
+    get:
+      tags: [Cadeia de Efeitos]
+      summary: Efeitos de um nível específico ordenados por probabilidade
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: path
+          name: event_id
+          required: true
+          schema: { type: string }
+        - in: path
+          name: "n"
+          required: true
+          schema: { type: integer, enum: [1, 2, 3] }
+      responses:
+        '200': { description: Efeitos do nível solicitado }
+        '422': { description: Depth deve ser 1, 2 ou 3 }
+
+  # ─── DOMAIN ANALYZER ──────────────────────────────────────────────────────
+  /analysis/{event_id}:
+    get:
+      tags: [Análise por Domínio]
+      summary: Análise de impacto por domínio com impact index e regiões
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: path
+          name: event_id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Análise por domínio
+          content:
+            application/json:
+              example:
+                success: true
+                data:
+                  event_id: "64a1..."
+                  domain_analysis:
+                    - domain: "economic"
+                      label: "Econômico"
+                      color: "#F39C12"
+                      effect_count: 8
+                      avg_probability: 62.5
+                      max_probability: 88
+                      impact_index: 61
+                      top_regions:
+                        - region: "Global"
+                          weighted_prob: 420.0
+                        - region: "Western Europe"
+                          weighted_prob: 280.0
+                      severities: { low: 1, medium: 2, high: 3, critical: 2 }
+                      time_window:
+                        earliest_days: 1
+                        latest_days: 90
+                        label: "1–90 dias"
+        '404': { description: Análise ainda não disponível }
+
+  /analysis/domain/{domain}:
+    get:
+      tags: [Análise por Domínio]
+      summary: Histórico de análises que afetaram um domínio específico
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: path
+          name: domain
+          required: true
+          schema:
+            type: string
+            enum: [geopolitical, economic, environmental, humanitarian, technological]
+      responses:
+        '200': { description: Últimas 20 análises que afetaram o domínio }
+
+  # ─── PREDICTIONS ──────────────────────────────────────────────────────────
+  /predictions/{event_id}:
+    get:
+      tags: [Previsões]
+      summary: Relatório consolidado com Global Risk Score
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: path
+          name: event_id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Relatório completo de previsão
+          content:
+            application/json:
+              example:
+                success: true
+                data:
+                  event_id: "64a1..."
+                  event_title: "Fechamento do Estreito de Ormuz"
+                  global_risk_score:
+                    score: 87
+                    level: "catastrophic"
+                    emoji: "🔴"
+                    description: "Risco catastrófico — potencial de reconfiguração da ordem global"
+                  total_effects: 28
+                  domains_affected: 4
+                  top_threats:
+                    - title: "Aumento do preço do petróleo"
+                      probability: 88
+                      domain: "economic"
+                      severity: "critical"
+                  vulnerable_regions:
+                    - region: "Global"
+                      aggregate_score: 840.0
+                    - region: "Middle East"
+                      aggregate_score: 520.0
+                  recommendations:
+                    GOVERNMENT:
+                      - "Ativar protocolos de monitoramento de crise"
+                      - "Convocar reunião de gabinete de segurança nacional"
+        '404': { description: Previsão ainda não disponível }
+
+  /predictions/{event_id}/timeline:
+    get:
+      tags: [Previsões]
+      summary: Timeline de efeitos esperados ordenada cronologicamente
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: path
+          name: event_id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Timeline com janela temporal de cada efeito
+          content:
+            application/json:
+              example:
+                data:
+                  timeline:
+                    - title: "Aumento do preço do petróleo"
+                      domain: "economic"
+                      probability: 88
+                      start_days: 1
+                      end_days: 14
+                      window_label: "D+1 a D+14"
+                    - title: "Crise de liquidez bancária"
+                      domain: "economic"
+                      probability: 47
+                      start_days: 1
+                      end_days: 30
+                      window_label: "D+1 a D+30"
+
+  /predictions/summary:
+    get:
+      tags: [Previsões]
+      summary: Top eventos por Global Risk Score
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Últimos 20 eventos ordenados por risco decrescente }
+
+  # ─── ALERTS ───────────────────────────────────────────────────────────────
+  /alerts:
+    get:
+      tags: [Alertas]
+      summary: Listar alertas com filtros
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: query
+          name: status
+          schema: { type: string, enum: [active, acknowledged, resolved] }
+        - in: query
+          name: risk_level
+          schema: { type: string, enum: [high, critical, catastrophic] }
+        - in: query
+          name: event_id
+          schema: { type: string }
+      responses:
+        '200': { description: Lista de alertas }
+
+  /alerts/{id}:
+    get:
+      tags: [Alertas]
+      summary: Detalhes de um alerta
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Alerta encontrado }
+        '404': { description: Não encontrado }
+
+    put:
+      tags: [Alertas]
+      summary: Atualizar status do alerta
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [active, acknowledged, resolved]
+      responses:
+        '200': { description: Status atualizado }
+        '422': { description: Status inválido }
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    EventInput:
+      type: object
+      required: [title, domain, region, severity]
+      properties:
+        title:       { type: string, maxLength: 300 }
+        domain:
+          type: string
+          enum: [geopolitical, economic, environmental, humanitarian, technological]
+        region:      { type: string }
+        severity:
+          type: string
+          enum: [low, medium, high, critical]
+        description: { type: string }
+        tags:
+          type: array
+          items: { type: string }
+        source:      { type: string }

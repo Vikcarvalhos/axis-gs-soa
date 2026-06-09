@@ -1,0 +1,165 @@
+version: '3.8'
+
+services:
+
+  api-gateway:
+    build: ./api-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      - JWT_SECRET=cascadewatch_jwt_secret
+      - USER_SERVICE_URL=http://user-service:8081
+      - EVENT_INGESTION_URL=http://event-ingestion-service:8082
+      - CASCADE_ENGINE_URL=http://cascade-engine-service:8083
+      - DOMAIN_ANALYZER_URL=http://domain-analyzer-service:8084
+      - PREDICTION_URL=http://prediction-service:8085
+      - ALERT_URL=http://alert-service:8086
+    depends_on:
+      - user-service
+      - event-ingestion-service
+      - cascade-engine-service
+      - domain-analyzer-service
+      - prediction-service
+      - alert-service
+
+  user-service:
+    build: ./user-service
+    ports:
+      - "8081:8081"
+    environment:
+      - DATABASE_URL=postgresql://user:password@user-db:5432/users
+      - JWT_SECRET=cascadewatch_jwt_secret
+    depends_on:
+      - user-db
+
+  user-db:
+    image: postgres:13-alpine
+    environment:
+      - POSTGRES_DB=users
+      - POSTGRES_USER=user
+      - POSTGRES_PASSWORD=password
+    volumes:
+      - user-db-data:/var/lib/postgresql/data
+
+  event-ingestion-service:
+    build: ./event-ingestion-service
+    ports:
+      - "8082:8082"
+    environment:
+      - MONGO_URI=mongodb://event-db:27017/events
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+    depends_on:
+      - event-db
+      - rabbitmq
+
+  event-db:
+    image: mongo:4.4
+    volumes:
+      - event-db-data:/data/db
+
+  cascade-engine-service:
+    build: ./cascade-engine-service
+    ports:
+      - "8083:8083"
+    environment:
+      - MONGO_URI=mongodb://cascade-db:27017/cascade
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+    depends_on:
+      - cascade-db
+      - rabbitmq
+
+  cascade-db:
+    image: mongo:4.4
+    volumes:
+      - cascade-db-data:/data/db
+
+  domain-analyzer-service:
+    build: ./domain-analyzer-service
+    ports:
+      - "8084:8084"
+    environment:
+      - MONGO_URI=mongodb://domain-db:27017/domain_analysis
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+    depends_on:
+      - domain-db
+      - rabbitmq
+
+  domain-db:
+    image: mongo:4.4
+    volumes:
+      - domain-db-data:/data/db
+
+  prediction-service:
+    build: ./prediction-service
+    ports:
+      - "8085:8085"
+    environment:
+      - MONGO_URI=mongodb://prediction-db:27017/predictions
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+    depends_on:
+      - prediction-db
+      - rabbitmq
+
+  prediction-db:
+    image: mongo:4.4
+    volumes:
+      - prediction-db-data:/data/db
+
+  alert-service:
+    build: ./alert-service
+    ports:
+      - "8086:8086"
+    environment:
+      - DATABASE_URL=postgresql://alertuser:alertpass@alert-db:5432/alerts
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+    depends_on:
+      - alert-db
+      - rabbitmq
+
+  alert-db:
+    image: postgres:13-alpine
+    environment:
+      - POSTGRES_DB=alerts
+      - POSTGRES_USER=alertuser
+      - POSTGRES_PASSWORD=alertpass
+    volumes:
+      - alert-db-data:/var/lib/postgresql/data
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.0
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+    ports:
+      - "9200:9200"
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:7.17.0
+    ports:
+      - "5601:5601"
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+    depends_on:
+      - elasticsearch
+
+volumes:
+  user-db-data:
+  event-db-data:
+  cascade-db-data:
+  domain-db-data:
+  prediction-db-data:
+  alert-db-data:
+  es-data:
